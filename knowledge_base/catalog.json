@@ -1,0 +1,32 @@
+{
+  "R1": {
+    "title": "راهنمای سخت‌افزار لنوو",
+    "path": "01_lenovo_t_series_hardware.md",
+    "url": "/docs/rubi-1#guide",
+    "version": 1
+  },
+  "R2": {
+    "title": "پنل و مکتب‌خونه",
+    "path": "02_panel_and_maktabkhooneh.md",
+    "url": "/docs/rubi-2#guide",
+    "version": 1
+  },
+  "R3": {
+    "title": "ارسال برای تعمیر",
+    "path": "03_regional_repair_logistics.md",
+    "url": "/docs/rubi-3#guide",
+    "version": 1
+  },
+  "R4": {
+    "title": "بررسی استرداد و مدارک",
+    "path": "04_safeguards_and_asset_recovery.md",
+    "url": "/docs/rubi-4#guide",
+    "version": 1
+  },
+  "R5": {
+    "title": "ارتباط با سفیر",
+    "path": "05_ambassador_communication_guide.md",
+    "url": "/docs/rubi-5#guide",
+    "version": 1
+  }
+}

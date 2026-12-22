@@ -1,0 +1,63 @@
+import argparse
+import logging
+import tempfile
+import time
+from pathlib import Path
+
+from . import github, model_triage, queue, retrieval, usage, vision
+
+
+def process_one():
+    job = queue.claim()
+    if job is None:
+        return False
+    if job.get("finished"):
+        return True
+    context = usage.current_job.set(job)
+    try:
+        with queue.heartbeat(job):
+            if model_triage.demo_mode():
+                time.sleep(0.55)
+            if job["stage"] == "log":
+                result = {"lines": len(job["log_text"].splitlines())}
+            elif job["stage"] == "image":
+                result = vision.extract(bytes(job["image_data"]), job["image_mime"])
+            elif job["stage"] == "search":
+                result = retrieval.search(job)
+            else:
+                result = model_triage.analyze(job)
+        queue.finish(job, result)
+    except vision.ProviderError as exc:
+        queue.failure(job, exc.code, retryable=exc.retryable, retry_after=exc.retry_after)
+    except Exception as exc:
+        logging.error(
+            "ticket=%s stage=%s error=%s",
+            job["ticket_id"],
+            job["stage"],
+            type(exc).__name__,
+        )
+        queue.failure(job, "processing_error", retryable=True)
+    finally:
+        usage.current_job.reset(context)
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--once", action="store_true", help="Process at most one durable stage")
+    args = parser.parse_args()
+    heartbeat_at = 0
+    while True:
+        if not args.once and time.monotonic() >= heartbeat_at:
+            (Path(tempfile.gettempdir()) / "snaptriage-worker").touch()
+            heartbeat_at = time.monotonic() + 5
+        processed = process_one()
+        delivered = github.run_one()
+        if args.once:
+            return
+        if not processed and not delivered:
+            time.sleep(0.5)
+
+
+if __name__ == "__main__":
+    main()

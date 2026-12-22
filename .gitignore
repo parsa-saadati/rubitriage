@@ -1,0 +1,28 @@
+# Local service data and credentials
+.local/
+.env
+.env.*
+!.env.example
+*.dpapi
+*.password
+*.pem
+*.key
+
+# Local presentations and source material
+/output/
+/docs/RubiTriage-storyboard.html
+/docs/RUBITECH_SPEC.md
+/docs/Rubitech-Proposal.pdf
+/PLAN.md
+
+# Build products and test caches
+web/node_modules/
+web/dist/
+snaptriage/static/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.coverage
+web/test-results/
+web/playwright-report/
