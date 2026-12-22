@@ -1,8 +1,10 @@
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from snaptriage import auth, db, model_triage, usage
@@ -222,6 +224,32 @@ class PortalTests(ApiDatabaseCase):
                 assert not reserve(None)
             assert reserve(None)
 
+    def test_unknown_charge_keeps_its_reservation(self):
+        ticket = self.post({"description": "billing"}).json()["id"]
+        job = {"ticket_id": ticket, "stage": "merge", "attempts": 1}
+        tariff = '{"fixture":{"input":1,"cached":0.5,"output":2,"version":"test"}}'
+        token = usage.current_job.set(job)
+        self.addCleanup(usage.current_job.reset, token)
+        with patch.dict("os.environ", SNAPTRIAGE_PRICES_JSON=tariff, RUBI_AI_USD_24H="2"):
+            call = usage.remote_start("fixture", 1600)
+            usage.remote_end(call, {"promptTokenCount": 100, "totalTokenCount": 80})
+            with pytest.raises(usage.BudgetLimit):
+                usage.remote_start("fixture", 1600)
+            with patch.dict("os.environ", RUBI_AI_USD_24H="3"):
+                call = usage.remote_start("fixture", 1600)
+                usage.remote_end(
+                    call,
+                    {
+                        "promptTokenCount": 100,
+                        "cachedContentTokenCount": 40,
+                        "totalTokenCount": 125,
+                    },
+                )
+        report = usage.report("local-demo", 30)
+        assert report["unknown_calls"] == 1
+        assert report["remote_tokens"] == 125
+        assert report["known_usd"] == Decimal("0.00013")
+
     def test_login_throttle(self):
         with patch("snaptriage.auth._password_hash", return_value=b"x"):
             for _ in range(10):
@@ -262,6 +290,17 @@ class PortalTests(ApiDatabaseCase):
         with db.connection() as cur:
             cur.execute("SELECT hash_n FROM operators WHERE username=%s", (name,))
             assert cur.fetchone()["hash_n"] == auth.SCRYPT_N
+
+
+@pytest.mark.parametrize("tariff", ["{", "null", "[]", '{"fixture": {"input": "bad"}}'])
+def test_invalid_tariffs_block_model_calls(tariff):
+    with patch.dict("os.environ", SNAPTRIAGE_PRICES_JSON=tariff):
+        token = usage.current_job.set({"ticket_id": "test"})
+        try:
+            with pytest.raises(usage.BudgetLimit):
+                usage.remote_start("fixture", 1600)
+        finally:
+            usage.current_job.reset(token)
 
 
 def test_conflicting_image_signal_blocks_automatic_reply():

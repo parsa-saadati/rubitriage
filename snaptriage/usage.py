@@ -4,7 +4,9 @@ import json
 import os
 from contextlib import contextmanager
 from contextvars import ContextVar
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+
+from pydantic import BaseModel, Field
 
 from . import db
 
@@ -42,18 +44,30 @@ class BudgetLimit(Exception):
     pass
 
 
+class Tariff(BaseModel):
+    version: str = Field(pattern=r"\S")
+    input: Decimal = Field(gt=0, allow_inf_nan=False)
+    cached: Decimal = Field(ge=0, allow_inf_nan=False)
+    output: Decimal = Field(gt=0, allow_inf_nan=False)
+
+
 def remote_start(model, max_output):
     job = current_job.get()
     if not job or not job.get("ticket_id"):
         raise BudgetLimit()
-    prices = json.loads(os.getenv("SNAPTRIAGE_PRICES_JSON") or "{}").get(model, {})
-    if not all(k in prices for k in ("input", "cached", "output", "version")):
-        raise BudgetLimit()
-    rates = [Decimal(str(prices[k])) for k in ("input", "cached", "output")]
-    if any(not n.is_finite() or n < 0 for n in rates) or rates[0] <= 0 or rates[2] <= 0:
+    try:
+        tariffs = json.loads(os.getenv("SNAPTRIAGE_PRICES_JSON") or "{}", parse_float=Decimal)
+        prices = Tariff.model_validate(tariffs[model])
+        call_limit = int(os.getenv("RUBI_AI_CALLS_24H", "60"))
+        budget = Decimal(os.getenv("RUBI_AI_USD_24H", "5"))
+    except (ValueError, KeyError, TypeError, InvalidOperation):
+        raise BudgetLimit() from None
+    if not budget.is_finite() or budget <= 0:
         raise BudgetLimit()
     # Reserve the full supported Gemini input window even for images and lost responses.
-    reserve = (max(rates[:2]) * 1048576 + rates[2] * max_output) / 1000000
+    reserve = (
+        max(prices.input, prices.cached) * 1_048_576 + prices.output * max_output
+    ) / 1_000_000
     with db.connection() as cur:
         cur.execute("SELECT pg_advisory_xact_lock(57183201)")
         cur.execute("""SELECT count(*) AS calls,coalesce(sum(coalesce(cost_usd,reserved_usd)),0) AS spend,
@@ -66,17 +80,30 @@ def remote_start(model, max_output):
         )
         if (
             cur.fetchone()["n"] >= 2
-            or window["calls"] >= int(os.getenv("RUBI_AI_CALLS_24H", "60"))
+            or window["calls"] >= call_limit
             or window["unbounded"]
-            or window["spend"] + reserve > Decimal(os.getenv("RUBI_AI_USD_24H", "5"))
+            or window["spend"] + reserve > budget
         ):
             raise BudgetLimit()
         cur.execute(
             """INSERT INTO model_calls(ticket_id,stage,attempt,model,tariff,remote,reserved_usd)
                     VALUES (%s,%s,%s,%s,%s,true,%s) RETURNING id""",
-            (job["ticket_id"], job["stage"], job["attempts"], model, prices["version"], reserve),
+            (job["ticket_id"], job["stage"], job["attempts"], model, prices.version, reserve),
         )
         return cur.fetchone()["id"], prices
+
+
+def token_counts(metadata):
+    if not isinstance(metadata, dict):
+        return None
+    gross = metadata.get("promptTokenCount")
+    cached = metadata.get("cachedContentTokenCount", 0)
+    total = metadata.get("totalTokenCount")
+    if not all(type(n) is int for n in (gross, cached, total)):
+        return None
+    if not 0 <= cached <= gross <= total <= 2_147_483_647:
+        return None
+    return gross - cached, cached, total - gross
 
 
 def remote_end(call, metadata=None, error=None):
@@ -84,18 +111,10 @@ def remote_end(call, metadata=None, error=None):
     if ident is None:
         return
     inp = cached = out = cost = None
-    if metadata and "promptTokenCount" in metadata and "totalTokenCount" in metadata:
-        gross = max(0, int(metadata["promptTokenCount"]))
-        cached = min(gross, max(0, int(metadata.get("cachedContentTokenCount", 0))))
-        inp, out = gross - cached, max(0, int(metadata["totalTokenCount"]) - gross)
-        if all(k in prices for k in ("version", "input", "cached", "output")):
-            cost = (
-                sum(
-                    n * Decimal(str(prices[k]))
-                    for n, k in [(inp, "input"), (cached, "cached"), (out, "output")]
-                )
-                / 1_000_000
-            )
+    counts = token_counts(metadata)
+    if counts is not None:
+        inp, cached, out = counts
+        cost = (inp * prices.input + cached * prices.cached + out * prices.output) / 1_000_000
     with db.connection() as cur:
         cur.execute(
             """UPDATE model_calls SET ended_at=clock_timestamp(),input_tokens=%s,cached_tokens=%s,
