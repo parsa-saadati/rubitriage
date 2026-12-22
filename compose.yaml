@@ -76,6 +76,9 @@ services:
   api:
     restart: unless-stopped
     <<: *app
+    environment:
+      <<: *settings
+      RUBI_REPORTS_PER_HOUR: ${RUBI_REPORTS_PER_HOUR:-8}
     ports: ["127.0.0.1:${SNAPTRIAGE_PORT:-8776}:8000"]
     depends_on:
       init: {condition: service_completed_successfully}

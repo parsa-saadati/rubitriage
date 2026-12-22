@@ -1,0 +1,71 @@
+name: RubiTriage checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: integration
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 3s --health-timeout 3s --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      DATABASE_URL: postgresql://postgres:integration@127.0.0.1:5432/postgres
+      REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install Python dependencies
+        run: |
+          python -m pip install -r requirements-test.txt
+          python -m pip check
+      - name: Check Python source
+        run: |
+          python -m ruff check snaptriage scripts tests
+          python -m ruff format --check snaptriage scripts tests
+      - name: Build and verify the portal
+        run: |
+          npm --prefix web ci
+          npm --prefix web run format:check
+          npm --prefix web run build
+      - uses: actions/cache@v4
+        with:
+          path: .local/encoder
+          key: encoder-${{ hashFiles('scripts/fetch_encoder.py') }}
+      - name: Verify retrieval model
+        run: python scripts/fetch_encoder.py .local/encoder
+      - name: Test API and worker
+        run: python -m pytest -q
+      - name: Browser integration
+        env:
+          DEMO_MODE: "true"
+        run: |
+          python -m snaptriage.bootstrap
+          python -m uvicorn snaptriage.api:app --host 127.0.0.1 --port 8776 &
+          python -m snaptriage.worker &
+          trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8776/health/ready
+          npm --prefix web run test:browser
