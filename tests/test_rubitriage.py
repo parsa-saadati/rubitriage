@@ -51,6 +51,20 @@ def test_custom_report(description, route):
     assert status == ("Ready" if route else "Needs Human Review")
 
 
+def test_demo_text_uses_real_evidence_outside_demo():
+    job = report(SCENARIOS["asset_recovery"]["description"])
+    with (
+        patch.dict("os.environ", DEMO_MODE="false", SNAPTRIAGE_TRIAGE="gemini"),
+        patch.object(vision, "generate", return_value=model_triage.Answer(review=True)) as model,
+    ):
+        assert model_triage.offline(job)[0] == "Needs Human Review"
+        assert model_triage.analyze(job)[0] == "Needs Human Review"
+        model.assert_called_once()
+        with patch.dict("os.environ", DEMO_MODE="true"):
+            assert model_triage.analyze(job)[1]["severity"] == "critical"
+        model.assert_called_once()
+
+
 def test_malformed_provider_and_transport_fallback():
     job = report("پنل خطای ۵۰۰ می‌دهد")
     with patch.dict("os.environ", DEMO_MODE="false", SNAPTRIAGE_TRIAGE="gemini"):
@@ -316,3 +330,4 @@ class Operations(ApiDatabaseCase):
             self.assertEqual(visitor.get("/v1/tickets").status_code, 401)
             self.assertEqual(visitor.post("/v1/demo-session").status_code, 404)
             self.assertEqual(visitor.get("/v1/config").json(), {"demo": False})
+            self.assertEqual(visitor.get("/v1/rubi/scenarios").json(), {})

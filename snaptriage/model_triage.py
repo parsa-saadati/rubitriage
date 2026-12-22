@@ -119,23 +119,37 @@ def demo_mode():
     return os.getenv("DEMO_MODE", "").strip().lower() in {"1", "yes", "true"}
 
 
+def demo_scenario(description):
+    if not demo_mode():
+        return None
+    return next(
+        (name for name, row in SCENARIOS.items() if row["description"] == description),
+        None,
+    )
+
+
+def normalized_evidence(job):
+    findings = job["observations"].get("image", {}).get("findings", [])
+    raw = " ".join([job["description"], job["log_text"], *(f["quote"] for f in findings)])
+    normalized = re.sub(r"[ً-ْ]", "", raw.casefold()).translate(str.maketrans("يكىأ", "یکیا"))
+    return " ".join(normalized.replace("\u200c", " ").split())
+
+
 def offline(job):
     description = job["description"]
     observations = job["observations"]
     docs = observations.get("search", [])
-    image_lines = [f["quote"] for f in observations.get("image", {}).get("findings", [])]
-    raw = "\n".join([description, job["log_text"], *image_lines])
-    normalized = re.sub(r"[ً-ْ]", "", raw.casefold()).translate(str.maketrans("يكىأ", "یکیا"))
-    normalized = " ".join(normalized.replace("\u200c", " ").split())
+    if not docs:
+        return "Needs Human Review", {"question": REVIEW, "reason": "no_sop"}
+    normalized = normalized_evidence(job)
     matched = [route for route, markers in MARKERS.items() if any(m in normalized for m in markers)]
-    sample = next(
-        (name for name, row in SCENARIOS.items() if row["description"] == description),
-        None,
-    )
+    sample = demo_scenario(description)
+    matched_sops = list(dict.fromkeys(row["doc_id"] for row in docs))
     if sample == "self_fix" and any(route != "self_fix" for route in matched):
         return "Needs Human Review", {"question": REVIEW, "reason": "mixed_evidence"}
     if sample and (not matched or sample in matched):
         result = demo_result(sample)
+        result.matched_sops = matched_sops
     elif not matched or len(matched) > 1:
         return "Needs Human Review", {
             "question": REVIEW,
@@ -164,12 +178,9 @@ def offline(job):
             ambassador_reply_fa=f"سفیر گرامی، بابت پیگیری شما سپاسگزاریم.\n۱. {first}\n۲. {second}\n۳. {third}",
             internal_ops_handoff=handoff,
             required_safeguards=safeguards,
-            matched_sops=[row["doc_id"] for row in docs] or ["R5"],
+            matched_sops=matched_sops,
             confidence_score=0.70,
         )
-    if not docs:
-        return "Needs Human Review", {"question": REVIEW, "reason": "no_sop"}
-    result.matched_sops = list(dict.fromkeys(row["doc_id"] for row in docs))
     return "Ready", {
         **result.model_dump(),
         "decision_source": "local",
@@ -214,21 +225,9 @@ class Answer(BaseModel):
 
 def web_signals(job):
     observation = job["observations"].get("image", {})
-    evidence = " ".join(
-        [
-            job["description"],
-            job["log_text"],
-            *(f["quote"] for f in observation.get("findings", [])),
-        ]
-    )
-    normalized = " ".join(
-        re.sub(r"[ً-ْ]", "", evidence.casefold())
-        .translate(str.maketrans("يكىأ", "یکیا"))
-        .replace("\u200c", " ")
-        .split()
-    )
     if observation.get("state") in {"unavailable", "unreadable", "irrelevant"}:
         return None
+    normalized = normalized_evidence(job)
     if any(
         m in normalized
         for route, markers in MARKERS.items()
@@ -292,9 +291,7 @@ def analyze(job):
         baseline = offline(job)
     if os.getenv("SNAPTRIAGE_TRIAGE", "offline") != "gemini":
         return baseline
-    if approved_reply(job, *baseline) or job["description"] in {
-        s["description"] for s in SCENARIOS.values()
-    }:
+    if approved_reply(job, *baseline) or demo_scenario(job["description"]):
         return baseline
     docs = job["observations"].get("search", [])
     context = {

@@ -240,9 +240,11 @@ function Workspace({
 }) {
   const ambassador = me.role === "ambassador",
     lead = me.role === "lead";
-  const { data, error } =
-    useRead<Record<string, Scenario>>("/v1/rubi/scenarios");
   const [page, query] = path.split("?");
+  const showSamples = demo && ambassador && (page === "/" || page === "/new");
+  const { data, error } = useRead<Record<string, Scenario>>(
+    showSamples ? "/v1/rubi/scenarios" : null,
+  );
   const params = new URLSearchParams(query);
   const items = demo ? Object.values(data || {}) : [];
   if (

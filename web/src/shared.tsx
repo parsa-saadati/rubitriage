@@ -126,18 +126,19 @@ export async function api<T>(url: string, init: RequestInit = {}): Promise<T> {
   return response.status === 204 ? (undefined as T) : response.json();
 }
 export function useRead<T>(
-  url: string,
+  url: string | null,
   revision = 0,
   polling?: (data: T) => boolean | number,
 ) {
   const [data, setData] = useState<T>();
-  const previousUrl = useRef("");
+  const previousUrl = useRef<string | null>(null);
   const [error, setError] = useState("");
   const [status, setStatus] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    async function read() {
+    const read = async () => {
+      if (!url) return;
       try {
         const next = await api<T>(url, { signal: controller.signal });
         if (controller.signal.aborted) return;
@@ -156,7 +157,7 @@ export function useRead<T>(
             timer = setTimeout(read, 1800);
         }
       }
-    }
+    };
     if (previousUrl.current !== url) {
       setData(undefined);
       setStatus(0);

@@ -292,7 +292,9 @@ async def create_ticket(
 
 @app.get("/v1/rubi/scenarios")
 def rubi_scenarios():
-    """Public, deterministic scenario metadata for the live stakeholder demo."""
+    """Return sample reports only when the demo is enabled."""
+    if not demo_mode():
+        return {}
     return {name: {**data, "id": name} for name, data in SCENARIOS.items()}
 
 
@@ -545,7 +547,7 @@ def update_check(
 STATIC = Path(__file__).with_name("static")
 if not STATIC.is_dir():
     STATIC = Path(__file__).resolve().parents[1] / "web/dist"
-if (STATIC / "samples").is_dir():
+if demo_mode() and (STATIC / "samples").is_dir():
     app.mount("/samples", StaticFiles(directory=STATIC / "samples"), name="samples")
 if (STATIC / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
