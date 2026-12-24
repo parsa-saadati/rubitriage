@@ -14,8 +14,7 @@ COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY scripts/fetch_encoder.py /tmp/fetch_encoder.py
 ENV SNAPTRIAGE_ENCODER=/opt/encoder
-ARG RUBI_LIGHTWEIGHT=0
-RUN if [ "$RUBI_LIGHTWEIGHT" != "1" ]; then python /tmp/fetch_encoder.py /opt/encoder; fi
+RUN python /tmp/fetch_encoder.py /opt/encoder
 COPY snaptriage snaptriage
 COPY knowledge_base knowledge_base
 COPY --from=web /ui/dist snaptriage/static

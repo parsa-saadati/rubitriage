@@ -7,18 +7,18 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+import numpy as np
+import onnxruntime as ort
+from tokenizers import Tokenizer
+
 from . import db
 
-LIGHTWEIGHT = os.getenv("RUBI_LIGHTWEIGHT") == "1"
-MODEL = "lexical-fa-v1" if LIGHTWEIGHT else "multilingual-MiniLM-L12-v2@e8f8c211:int8"
+MODEL = "multilingual-MiniLM-L12-v2@e8f8c211:int8"
 ROOT = Path(__file__).resolve().parents[1]
 
 
 @lru_cache(maxsize=1)
 def encoder():
-    import onnxruntime as ort
-    from tokenizers import Tokenizer
-
     root = Path(os.getenv("SNAPTRIAGE_ENCODER", ROOT / ".local/encoder"))
     tokenizer = Tokenizer.from_file(str(root / "tokenizer.json"))
     tokenizer.enable_truncation(max_length=128)
@@ -33,10 +33,6 @@ def encoder():
 
 
 def embed(text):
-    if LIGHTWEIGHT:
-        return [], 0
-    import numpy as np
-
     tokenizer, session = encoder()
     tokens = tokenizer.encode(text)
     inputs = {
@@ -81,7 +77,7 @@ def seed(root=ROOT / "knowledge_base"):
     with db.connection() as cur:
         cur.execute("SELECT pg_advisory_xact_lock(31350742)")
         cur.execute("SELECT 1 FROM pg_available_extensions WHERE name='vector'")
-        if cur.fetchone() and not LIGHTWEIGHT:
+        if cur.fetchone():
             cur.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
             cur.execute("""ALTER TABLE document_chunks ADD COLUMN IF NOT EXISTS vec public.vector(384)
                            GENERATED ALWAYS AS (embedding::public.vector(384)) STORED""")
@@ -149,7 +145,7 @@ def search(job):
     with db.connection() as cur:
         cur.execute("""SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='document_chunks'::regclass
                     AND attname='vec' AND NOT attisdropped) AS enabled""")
-        if cur.fetchone()["enabled"] and not LIGHTWEIGHT:
+        if cur.fetchone()["enabled"]:
             cur.execute(
                 """SELECT chunk_id,doc_id,title,url,body,codes,
                            1-(vec OPERATOR(public.<=>) %s::public.vector) AS similarity FROM document_chunks""",
@@ -164,13 +160,7 @@ def search(job):
     words -= {"برای", "شده", "است", "بود", "های", "ولی", "روی", "این", "میشه"}
     for row in rows:
         similarity = row.pop("similarity", None)
-        if LIGHTWEIGHT:
-            row.pop("embedding")
-            passage = set(re.findall(r"[آ-ی]{3,}", row["body"]))
-            similarity = len(words & passage) / max(1, len(words))
-        elif similarity is None:
-            import numpy as np
-
+        if similarity is None:
             similarity = np.dot(vector, row.pop("embedding"))
         hits = query_terms.intersection(row.pop("codes"))
         title_terms = set(re.findall(r"[آ-ی]{3,}", row["title"]))
