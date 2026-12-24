@@ -2,6 +2,7 @@ import argparse
 import getpass
 import hashlib
 import hmac
+import os
 import secrets
 from dataclasses import dataclass
 from threading import BoundedSemaphore
@@ -15,7 +16,7 @@ from .db import connection
 bearer = OAuth2PasswordBearer(tokenUrl="/v1/auth/login", auto_error=False)
 SESSION_SECONDS = 8 * 3600
 SCRYPT_N = 2**17
-hash_slots = BoundedSemaphore(2)
+hash_slots = BoundedSemaphore(1 if os.getenv("RUBI_LIGHTWEIGHT") == "1" else 2)
 
 
 @dataclass(frozen=True)
