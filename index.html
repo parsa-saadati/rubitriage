@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="سه پروندهٔ تعاملی از میز پشتیبانی روبیتک، از گزارش سفیر تا بررسی و پیگیری نتیجه"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>دموی تعاملی روبی‌تریاژ | روبیتک</title>
+    <link rel="icon" href="assets/logo.png" />
+    <link rel="preload" as="font" href="assets/vazirmatn.woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="demo.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <a href="#/" class="brand"
+          ><img
+            src="assets/logo.png"
+            width="56"
+            height="52"
+            alt="روبیتک"
+          /><strong>روبی‌تریاژ</strong></a
+        >
+        <nav aria-label="نمایش دمو">
+          <a href="#/">سناریوها</a>
+          <a href="#/dashboard">گزارش مدیر</a>
+        </nav>
+        <button class="about" data-action="help" aria-label="راهنمای دمو">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M9 9a3 3 0 1 1 5 2.2Q12 12 12 14m0 3h.01" />
+          </svg>
+          <span>راهنمای دمو</span>
+        </button>
+      </div>
+    </header>
+    <main class="wrap" id="app" tabindex="-1">
+      <noscript>برای اجرای این دمو، جاوااسکریپت مرورگر را فعال کنید.</noscript>
+    </main>
+    <footer class="wrap">
+      <span>نسخهٔ نمایشی روبیتک · تمام پرونده‌ها ساختگی‌اند.</span>
+      <button class="text" data-action="reset">شروع دوبارهٔ دمو</button>
+    </footer>
+    <dialog aria-labelledby="modal-title">
+      <div class="dialog-head">
+        <h2 id="modal-title"></h2>
+        <button aria-label="بستن" data-action="close">×</button>
+      </div>
+      <div id="modal-content"></div>
+    </dialog>
+  </body>
+</html>
