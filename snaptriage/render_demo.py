@@ -68,9 +68,22 @@ def run_worker(stop):
             stop.wait(5)
 
 
-def main():
-    if urlsplit(os.environ["DATABASE_URL"]).path != "/rubitriage_demo":
+def check_database():
+    # Render can suffix the requested name. Match the exact name from the Blueprint.
+    expected = os.getenv("RUBI_DEMO_DATABASE", "rubitriage_demo")
+    target = urlsplit(os.environ["DATABASE_URL"])
+    if not (
+        target.scheme in {"postgres", "postgresql"}
+        and target.hostname
+        and (expected == "rubitriage_demo" or expected.startswith("rubitriage_demo_"))
+        and target.path == "/" + expected
+        and not target.query
+    ):
         raise RuntimeError("Use the dedicated rubitriage_demo database")
+
+
+def main():
+    check_database()
     if os.getenv("RUBI_LIGHTWEIGHT") != "1":
         raise RuntimeError("Set RUBI_LIGHTWEIGHT=1 before starting the demo")
     for key in ("GEMINI_API_KEY", "GEMINI_API_KEY_FILE", "SNAPTRIAGE_GITHUB_TOKEN"):

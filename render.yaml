@@ -12,6 +12,10 @@ services:
         fromDatabase:
           name: rubitriage-demo-db
           property: connectionString
+      - key: RUBI_DEMO_DATABASE
+        fromDatabase:
+          name: rubitriage-demo-db
+          property: database
       - key: RUBI_LIGHTWEIGHT
         value: "1"
       - key: RUBI_DEMO_VERIFIERS

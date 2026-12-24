@@ -6,6 +6,21 @@ from psycopg2 import sql
 from snaptriage import auth, db, render_demo
 
 
+def test_database_guard(monkeypatch):
+    base = "postgresql://db.internal/"
+    monkeypatch.setenv("RUBI_DEMO_DATABASE", "rubitriage_demo_ab12")
+    monkeypatch.setenv("DATABASE_URL", base + "rubitriage_demo_ab12")
+    render_demo.check_database()
+    for name in ("prod", "rubitriage_demo_other", "rubitriage_demo_ab12?dbname=other"):
+        monkeypatch.setenv("DATABASE_URL", base + name)
+        with pytest.raises(RuntimeError, match="dedicated"):
+            render_demo.check_database()
+    monkeypatch.setenv("RUBI_DEMO_DATABASE", "prod")
+    monkeypatch.setenv("DATABASE_URL", base + "prod")
+    with pytest.raises(RuntimeError, match="dedicated"):
+        render_demo.check_database()
+
+
 def test_demo_provisioning(monkeypatch):
     schema = sql.Identifier("rendertest_" + uuid4().hex)
     with db.connection() as cur:
