@@ -7,8 +7,8 @@ from pathlib import Path
 from . import github, model_triage, queue, retrieval, usage, vision
 
 
-def process_one():
-    job = queue.claim()
+def process_one(ticket_id=None):
+    job = queue.claim(ticket_id)
     if job is None:
         return False
     if job.get("finished"):
@@ -40,6 +40,13 @@ def process_one():
     finally:
         usage.current_job.reset(context)
     return True
+
+
+def process_ticket(ticket_id):
+    """Run only this ticket's leased stages during a serverless invocation."""
+    for _ in range(4):
+        if not process_one(str(ticket_id)):
+            break
 
 
 def main():

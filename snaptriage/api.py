@@ -1,11 +1,21 @@
 import hashlib
 import html
 import logging
+import os
 from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
@@ -213,6 +223,7 @@ def sign_out(
 )
 async def create_ticket(
     request: Request,
+    background: BackgroundTasks,
     idempotency_key: str | None = Header(None, max_length=128),
     operator: auth.Operator = Depends(auth.current_operator),
 ):
@@ -262,14 +273,14 @@ async def create_ticket(
                 raise HTTPException(422, "ضمیمه باید فایل تصویر باشد.")
             raw = await image.read(uploads.MAX_IMAGE + 1)
             if len(raw) > uploads.MAX_IMAGE:
-                raise HTTPException(413, "حجم تصویر بیشتر از ۵ MiB است.")
+                raise HTTPException(413, f"حجم تصویر بیشتر از {uploads.IMAGE_MIB} MiB است.")
             await run_in_threadpool(uploads.reserve_image, request.client.host)
             clean, mime = await run_in_threadpool(uploads.sanitize, raw, image.content_type)
             digest = hashlib.sha256(raw).hexdigest()
     finally:
         await form.close()
     try:
-        return await run_in_threadpool(
+        receipt = await run_in_threadpool(
             db.submit,
             operator.environment,
             description,
@@ -282,6 +293,11 @@ async def create_ticket(
             province_ambassador,
             operator,
         )
+        if os.getenv("RUBI_INLINE_JOBS") == "1":
+            from .worker import process_ticket
+
+            background.add_task(process_ticket, receipt["id"])
+        return receipt
     except db.SubmissionLimit:
         raise HTTPException(
             429, "سقف ثبت گزارش این ساعت پر شده است. پیگیری پرونده‌های قبلی در دسترس است."
@@ -365,6 +381,11 @@ def read_ticket(ticket_id: UUID, operator: auth.Operator = Depends(auth.current_
     )
     if ticket is None:
         raise HTTPException(404, "تیکت پیدا نشد.")
+    if ticket["workflow"] == "processing" and os.getenv("RUBI_INLINE_JOBS") == "1":
+        # A retry or interrupted invocation can be resumed by an authorized reader.
+        from .worker import process_one
+
+        process_one(str(ticket_id))
     return ticket
 
 

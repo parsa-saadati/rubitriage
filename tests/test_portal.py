@@ -224,6 +224,14 @@ class PortalTests(ApiDatabaseCase):
                 assert not reserve(None)
             assert reserve(None)
 
+    def test_inline_worker_only_processes_requested_ticket(self):
+        body = {"description": SCENARIOS["self_fix"]["description"]}
+        first = self.post(body).json()["url"]
+        with patch.dict("os.environ", RUBI_INLINE_JOBS="1"):
+            second = self.post(body, key="second").json()["url"]
+        assert self.client.get(second).json()["workflow"] != "processing"
+        assert self.client.get(first).json()["workflow"] == "processing"
+
     def test_unknown_charge_keeps_its_reservation(self):
         ticket = self.post({"description": "billing"}).json()["id"]
         job = {"ticket_id": ticket, "stage": "merge", "attempts": 1}
@@ -236,6 +244,9 @@ class PortalTests(ApiDatabaseCase):
             with pytest.raises(usage.BudgetLimit):
                 usage.remote_start("fixture", 1600)
             with patch.dict("os.environ", RUBI_AI_USD_24H="3"):
+                with patch.dict("os.environ", RUBI_AI_USD_TOTAL="2"):
+                    with pytest.raises(usage.BudgetLimit):
+                        usage.remote_start("fixture", 1600)
                 call = usage.remote_start("fixture", 1600)
                 usage.remote_end(
                     call,

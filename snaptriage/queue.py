@@ -29,14 +29,18 @@ def event(cur, job, kind, reason=None, next_run=None):
     )
 
 
-def claim():
+def claim(ticket_id=None):
     with connection() as cur:
-        cur.execute("""
+        cur.execute(
+            """
             SELECT j.*,t.reporter,t.description,t.log_text,t.image_data,t.image_mime,t.observations
             FROM jobs j JOIN tickets t ON t.id=j.ticket_id
             WHERE next_run <= clock_timestamp() AND (owner IS NULL OR lease_until <= clock_timestamp())
+              AND (%s::uuid IS NULL OR j.ticket_id=%s::uuid)
             ORDER BY next_run, j.created_at,j.ticket_id LIMIT 1 FOR UPDATE OF j SKIP LOCKED
-        """)
+        """,
+            (ticket_id, ticket_id),
+        )
         job = cur.fetchone()
         if not job:
             return None

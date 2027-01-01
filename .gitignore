@@ -1,5 +1,9 @@
 # Local service data and credentials
 .local/
+.vercel/
+*-accounts.xml
+accounts.xml
+*.env
 .env
 .env.*
 !.env.example

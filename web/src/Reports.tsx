@@ -16,6 +16,9 @@ import {
 import { api, Alert, date, go, number, useRead } from "./shared";
 import type { Page, Scenario } from "./shared";
 
+const hosted = import.meta.env.VITE_HOSTED === "1";
+const maxImageMiB = hosted ? 4 : 5;
+
 export function Samples({
   items,
   onPick,
@@ -124,6 +127,12 @@ export function Intake({
         مشکل دستگاه و متن خطا را بنویسید. اگر تصویری از خطا دارید، آن را هم
         پیوست کنید.
       </p>
+      {hosted && (
+        <p className="alert">
+          متن و تصویر برای بررسی به Gemini ارسال می‌شوند. فقط از دادهٔ آزمایشی
+          استفاده کنید و اطلاعات شخصی، رمزها و مدارک هویتی را وارد نکنید.
+        </p>
+      )}
       <div className="two-col">
         <form
           onSubmit={submit}
@@ -165,7 +174,7 @@ export function Intake({
             </div>
             <label className="upload">
               <Upload size={20} /> انتخاب تصویر{" "}
-              <small>PNG یا JPEG تا ۵ مگابایت</small>
+              <small>PNG یا JPEG تا {number(maxImageMiB)} مگابایت</small>
               <input
                 type="file"
                 accept="image/png,image/jpeg"
@@ -174,10 +183,12 @@ export function Intake({
                   e.target.value = "";
                   if (!f) return;
                   if (
-                    f.size > 5 * 1024 * 1024 ||
+                    f.size > maxImageMiB * 1024 * 1024 ||
                     !["image/png", "image/jpeg"].includes(f.type)
                   ) {
-                    setError("تصویر PNG یا JPEG حداکثر ۵ مگابایت انتخاب کنید.");
+                    setError(
+                      `تصویر PNG یا JPEG حداکثر ${number(maxImageMiB)} مگابایت انتخاب کنید.`,
+                    );
                     return;
                   }
                   setFile(f);

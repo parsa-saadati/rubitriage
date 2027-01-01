@@ -1,5 +1,7 @@
 import base64
 import csv
+import json
+import logging
 import os
 import re
 import subprocess
@@ -137,11 +139,35 @@ def gemini(data, mime, model, key, client):
     return generate(body, model, key, client, Visual)
 
 
+def input_reservation(body, model):
+    """Conservative estimate for our text and single-image Gemini 3 requests."""
+    if model != "gemini-3.1-flash-lite":
+        return 1_048_576
+    # Count UTF-8 bytes including schema, allow 4096 for formatting, and reserve
+    # 4096 per image (default ~1120 tokens) instead of counting base64 as text.
+    images = 0
+    contents = []
+    for item in body["contents"]:
+        parts = []
+        for part in item["parts"]:
+            if "inlineData" in part:
+                images += 1
+                continue
+            parts.append(part)
+        contents.append({**item, "parts": parts})
+    payload = json.dumps({**body, "contents": contents}, ensure_ascii=False).encode()
+    return min(1_048_576, len(payload) + 4096 * (1 + images))
+
+
 def generate(body, model, key, client, schema):
     if not key or not re.fullmatch(r"[a-zA-Z0-9._-]+", model):
         raise ProviderError("model_configuration")
     try:
-        call = usage.remote_start(model, body["generationConfig"]["maxOutputTokens"])
+        call = usage.remote_start(
+            model,
+            body["generationConfig"]["maxOutputTokens"],
+            max_input=input_reservation(body, model),
+        )
     except usage.BudgetLimit:
         raise ProviderError("ai_budget_limit") from None
     try:
@@ -149,9 +175,12 @@ def generate(body, model, key, client, schema):
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             headers={"x-goog-api-key": key},
             json=body,
-            timeout=httpx.Timeout(45.0, connect=8.0),
+            timeout=httpx.Timeout(
+                25.0 if os.getenv("RUBI_INLINE_JOBS") == "1" else 45.0, connect=8.0
+            ),
         )
-    except httpx.RequestError:
+    except httpx.RequestError as exc:
+        logging.warning("Model transport error: %s", type(exc).__name__)
         usage.remote_end(call, error="vision_transport")
         raise ProviderError("vision_transport", True) from None
     try:

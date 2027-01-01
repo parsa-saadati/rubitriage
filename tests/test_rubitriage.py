@@ -14,6 +14,17 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = [{"doc_id": "R2", "title": "پنل", "url": "/docs/rubi-2#guide"}]
 
 
+def test_gemini_request_reservation_counts_text_and_image_separately():
+    parts = [{"text": "آزمایش"}]
+    request = {"contents": [{"parts": parts}]}
+    model = "gemini-3.1-flash-lite"
+    text = vision.input_reservation(request, model)
+    assert 4096 < text < 8192
+    parts.append({"inlineData": {"data": "a" * 80000}})
+    assert vision.input_reservation(request, model) == text + 4096
+    assert vision.input_reservation(request, "other") == 1_048_576
+
+
 def report(description):
     return {
         "description": description,

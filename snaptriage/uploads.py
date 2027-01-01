@@ -13,7 +13,8 @@ from redis.exceptions import RedisError
 from redis.retry import Retry
 from starlette.formparsers import FormParser, MultiPartException, MultiPartParser
 
-MAX_IMAGE = 5 * 1024**2
+IMAGE_MIB = 4 if os.getenv("VERCEL") == "1" else 5
+MAX_IMAGE = IMAGE_MIB * 1024**2
 MAX_PIXELS = 16_000_000
 MAX_BODY = MAX_IMAGE + 128 * 1024
 
@@ -106,7 +107,7 @@ async def parse_form(request):
 
 def sanitize(data, declared):
     if len(data) > MAX_IMAGE:
-        raise HTTPException(413, "حجم تصویر بیشتر از ۵ MiB است.")
+        raise HTTPException(413, f"حجم تصویر بیشتر از {IMAGE_MIB} MiB است.")
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         fmt, mime = "PNG", "image/png"
     elif data.startswith(b"\xff\xd8\xff"):
@@ -130,6 +131,8 @@ def sanitize(data, declared):
             clean.info.clear()
             output = BytesIO()
             clean.save(output, format=fmt)
+            if os.getenv("VERCEL") == "1" and output.tell() > MAX_IMAGE:
+                raise HTTPException(413, "تصویر پس از پردازش بزرگ است. لطفاً تصویر کوچک‌تری بفرستید.")
             return output.getvalue(), mime
     except Image.DecompressionBombError:
         raise HTTPException(413, "ابعاد تصویر بیش از حد مجاز است.") from None

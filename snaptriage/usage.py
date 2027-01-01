@@ -51,7 +51,7 @@ class Tariff(BaseModel):
     output: Decimal = Field(gt=0, allow_inf_nan=False)
 
 
-def remote_start(model, max_output):
+def remote_start(model, max_output, *, max_input=1_048_576):
     job = current_job.get()
     if not job or not job.get("ticket_id"):
         raise BudgetLimit()
@@ -60,16 +60,30 @@ def remote_start(model, max_output):
         prices = Tariff.model_validate(tariffs[model])
         call_limit = int(os.getenv("RUBI_AI_CALLS_24H", "60"))
         budget = Decimal(os.getenv("RUBI_AI_USD_24H", "5"))
+        cap = (
+            Decimal(os.environ["RUBI_AI_USD_TOTAL"]) if "RUBI_AI_USD_TOTAL" in os.environ else None
+        )
     except (ValueError, KeyError, TypeError, InvalidOperation):
         raise BudgetLimit() from None
     if not budget.is_finite() or budget <= 0:
         raise BudgetLimit()
-    # Reserve the full supported Gemini input window even for images and lost responses.
+    if cap is not None and (not cap.is_finite() or cap <= 0):
+        raise BudgetLimit()
+    # Keep the reservation for lost responses. Unknown request shapes reserve the full window.
+    if not 0 < max_input <= 1_048_576:
+        raise BudgetLimit()
     reserve = (
-        max(prices.input, prices.cached) * 1_048_576 + prices.output * max_output
+        max(prices.input, prices.cached) * max_input + prices.output * max_output
     ) / 1_000_000
     with db.connection() as cur:
         cur.execute("SELECT pg_advisory_xact_lock(57183201)")
+        if cap is not None:
+            cur.execute("""SELECT coalesce(sum(coalesce(cost_usd,reserved_usd)),0) AS spend,
+                    count(*) FILTER(WHERE cost_usd IS NULL AND reserved_usd IS NULL) AS unknown
+                    FROM model_calls WHERE remote""")
+            lifetime = cur.fetchone()
+            if lifetime["unknown"] or lifetime["spend"] + reserve > cap:
+                raise BudgetLimit()
         cur.execute("""SELECT count(*) AS calls,coalesce(sum(coalesce(cost_usd,reserved_usd)),0) AS spend,
                  count(*) FILTER(WHERE cost_usd IS NULL AND reserved_usd IS NULL) AS unbounded
                  FROM model_calls WHERE remote AND started_at>now()-interval '24 hours'""")
