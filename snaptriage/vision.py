@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
@@ -170,18 +171,25 @@ def generate(body, model, key, client, schema):
         )
     except usage.BudgetLimit:
         raise ProviderError("ai_budget_limit") from None
+    hosted = os.getenv("RUBI_INLINE_JOBS") == "1"
+    timeout = (
+        httpx.Timeout(10.0, connect=4.0, write=8.0) if hosted else httpx.Timeout(45.0, connect=8.0)
+    )
+    start = time.monotonic()
     try:
         response = client.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             headers={"x-goog-api-key": key},
             json=body,
-            timeout=httpx.Timeout(
-                25.0 if os.getenv("RUBI_INLINE_JOBS") == "1" else 45.0, connect=8.0
-            ),
+            timeout=timeout,
         )
     except httpx.RequestError as exc:
-        logging.warning("Model transport error: %s", type(exc).__name__)
-        usage.remote_end(call, error="vision_transport")
+        # Persist the phase of the failure without logging headers or ticket contents.
+        error = type(exc).__name__
+        logging.warning(
+            "Gemini %s failed after %.2fs: %s", schema.__name__, time.monotonic() - start, error
+        )
+        usage.remote_end(call, error=error)
         raise ProviderError("vision_transport", True) from None
     try:
         metadata = response.json().get("usageMetadata")
@@ -189,9 +197,10 @@ def generate(body, model, key, client, schema):
         metadata = None
     usage.remote_end(call, metadata, f"http_{response.status_code}" if response.is_error else None)
     if response.status_code in (408, 429) or 500 <= response.status_code < 600:
-        raise ProviderError(
-            "vision_transient", True, retry_seconds(response.headers.get("Retry-After"))
-        )
+        delay = retry_seconds(response.headers.get("Retry-After"))
+        if hosted and (response.status_code == 429 or delay > 2):
+            raise ProviderError("provider_backoff")
+        raise ProviderError("vision_transient", True, delay)
     if response.is_error:
         raise ProviderError("vision_configuration")
     try:

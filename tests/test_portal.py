@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -14,6 +15,71 @@ from tests.support import ApiDatabaseCase
 
 
 class PortalTests(ApiDatabaseCase):
+    def hosted_report(self, responses, *, image=False):
+        files = {"description": (None, "پنل خطای ۵۰۰ می‌دهد")}
+        if image:
+            sample = Path(__file__).resolve().parents[1] / "web/public/samples/bsod-battery.png"
+            files["image"] = ("test.png", sample.read_bytes(), "image/png")
+        with (
+            patch.dict(
+                "os.environ",
+                DEMO_MODE="false",
+                RUBI_INLINE_JOBS="1",
+                SNAPTRIAGE_TRIAGE="gemini",
+                SNAPTRIAGE_VISION="gemini",
+                SNAPTRIAGE_GEMINI_MODEL="gemini-3.1-flash-lite",
+                SNAPTRIAGE_PRICES_JSON='{"gemini-3.1-flash-lite":{"input":0.25,"cached":0.025,"output":1.5,"version":"test"}}',
+                RUBI_AI_USD_TOTAL="0.30",
+            ),
+            patch("snaptriage.vision.provider_key", return_value=uuid4().hex),
+            patch("httpx.HTTPTransport.handle_request", side_effect=responses) as send,
+        ):
+            response = self.client.post("/v1/tickets", files=files)
+            response.raise_for_status()
+        # Disable hosted processing before reading: no polling should be necessary.
+        ticket = self.client.get(response.json()["url"]).json()
+        assert ticket["workflow"] == "support"
+        assert send.call_count == len(responses)
+        assert send.call_args_list[0].args[0].extensions["timeout"]["read"] == 10
+        return ticket
+
+    def test_hosted_timeout_retries_once_without_polling(self):
+        answer = httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [{"text": '{"review":true,"question":"خطا چه زمانی رخ داد؟"}'}]
+                        }
+                    }
+                ],
+                "usageMetadata": {"promptTokenCount": 105, "totalTokenCount": 131},
+            },
+        )
+        ticket = self.hosted_report([httpx.ReadTimeout("late"), answer])
+        assert ticket["outcome"]["decision_source"] == "model"
+        rows = [r for r in usage.details("local-demo", ticket["id"]) if r["tariff"] == "test"]
+        assert [r["error_code"] for r in rows] == ["ReadTimeout", None]
+        assert rows[0]["cost_usd"] is None and rows[1]["cost_usd"] > 0
+
+    def test_hosted_image_timeout_preserves_text_attempt_and_local_result(self):
+        ticket = self.hosted_report(
+            [httpx.ReadTimeout("late"), httpx.ConnectTimeout("slow")], image=True
+        )
+        assert ticket["has_image"] and ticket["observations"]["image"]["state"] == "unavailable"
+        assert ticket["outcome"]["route_category"] == "platform_tech"
+        assert ticket["outcome"]["provider_error"] == "vision_transport"
+        rows = [r for r in usage.details("local-demo", ticket["id"]) if r["tariff"] == "test"]
+        assert [r["stage"] for r in rows] == ["image", "merge"]
+
+    def test_provider_backoff_does_not_block_hosted_ticket(self):
+        ticket = self.hosted_report(
+            [httpx.Response(503, headers={"Retry-After": "120"})], image=True
+        )
+        assert ticket["outcome"]["provider_error"] == "provider_backoff"
+        assert ticket["outcome"]["decision_source"] == "local"
+
     def member(self):
         name, password = uuid4().hex, uuid4().hex
         body = {"role": "ambassador", "username": name, "password": password}

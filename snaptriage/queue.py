@@ -187,9 +187,10 @@ def finish(job, result):
 
 
 def failure(job, reason, *, retryable, retry_after=0):
+    """Return the delay only when this worker scheduled another attempt."""
     with connection() as cur:
         if not owns(cur, job):
-            return False
+            return None
         if not retryable or job["attempts"] >= 3:
             human_review(cur, job, reason)
         else:
@@ -202,4 +203,5 @@ def failure(job, reason, *, retryable, retry_after=0):
                 (delay, job["ticket_id"]),
             )
             event(cur, job, "retry", reason, cur.fetchone()["next_run"])
-        return True
+            return delay
+        return None

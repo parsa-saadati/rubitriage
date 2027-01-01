@@ -293,6 +293,9 @@ def analyze(job):
         return baseline
     if approved_reply(job, *baseline) or demo_scenario(job["description"]):
         return baseline
+    image = job["observations"].get("image", {})
+    if image.get("reason") in {"provider_backoff", "ai_budget_limit", "vision_configuration"}:
+        return baseline[0], {**baseline[1], "provider_error": image["reason"]}
     docs = job["observations"].get("search", [])
     context = {
         "report": job["description"],
@@ -339,10 +342,15 @@ def analyze(job):
                 Answer,
             )
     except vision.ProviderError as exc:
-        if exc.code in {"vision_transient", "vision_transport"} and job.get("attempts") == 1:
+        if (
+            exc.retryable
+            and exc.code in {"vision_transient", "vision_transport"}
+            and job.get("attempts") == 1
+            and not (os.getenv("RUBI_INLINE_JOBS") == "1" and image)
+        ):
             # Reschedule once through the durable queue. Each attempt reserves its own budget.
             raise
-        if exc.code in ("vision_invalid_output", "ai_budget_limit"):
+        if exc.code == "vision_invalid_output":
             return "Needs Human Review", {
                 "question": REVIEW,
                 "reason": exc.code,

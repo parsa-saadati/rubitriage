@@ -14,7 +14,7 @@ import {
 import { Loading } from "./Feedback";
 import { Select } from "./Select";
 import { useEffect, useState } from "react";
-import { Alert, api, number, useRead } from "./shared";
+import { Alert, api, number, states, useRead } from "./shared";
 import type { Ticket } from "./shared";
 
 export const roles = {
@@ -589,7 +589,7 @@ export function Conversation({
         );
       })}
       {ticket.workflow === "processing" && (
-        <Loading>گزارش ثبت شد. در حال بررسی راهنمای مرتبط…</Loading>
+        <Loading>{`گزارش ثبت شد. ${states[ticket.status] || "بررسی اولیه"}… نیازی به ارسال دوباره نیست.`}</Loading>
       )}
       {ticket.workflow === "support" && ambassador && (
         <p>گزارش به پشتیبان رسیده است. پاسخ او همین‌جا نمایش داده می‌شود.</p>

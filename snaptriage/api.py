@@ -373,7 +373,11 @@ def metrics(
 
 
 @app.get("/v1/tickets/{ticket_id}")
-def read_ticket(ticket_id: UUID, operator: auth.Operator = Depends(auth.current_operator)):
+def read_ticket(
+    ticket_id: UUID,
+    background: BackgroundTasks,
+    operator: auth.Operator = Depends(auth.current_operator),
+):
     ticket = db.fetch(
         operator.environment,
         ticket_id,
@@ -382,10 +386,10 @@ def read_ticket(ticket_id: UUID, operator: auth.Operator = Depends(auth.current_
     if ticket is None:
         raise HTTPException(404, "تیکت پیدا نشد.")
     if ticket["workflow"] == "processing" and os.getenv("RUBI_INLINE_JOBS") == "1":
-        # A retry or interrupted invocation can be resumed by an authorized reader.
-        from .worker import process_one
+        # Resume interrupted work without making the status response wait on Gemini.
+        from .worker import process_ticket
 
-        process_one(str(ticket_id))
+        background.add_task(process_ticket, str(ticket_id))
     return ticket
 
 

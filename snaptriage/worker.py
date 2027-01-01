@@ -28,7 +28,14 @@ def process_one(ticket_id=None):
                 result = model_triage.analyze(job)
         queue.finish(job, result)
     except vision.ProviderError as exc:
-        queue.failure(job, exc.code, retryable=exc.retryable, retry_after=exc.retry_after)
+        # On the hosted portal, reserve the second call for triage even when
+        # reading the attachment failed. The original stays visible to support.
+        retryable = exc.retryable and not (ticket_id and job["stage"] == "image")
+        delay = queue.failure(job, exc.code, retryable=retryable, retry_after=exc.retry_after)
+        if ticket_id and delay is not None and delay <= 2:
+            # The lease and transaction are already released. Complete the
+            # scheduled retry even if the ambassador has left the page.
+            time.sleep(delay)
     except Exception as exc:
         logging.error(
             "ticket=%s stage=%s error=%s",
@@ -44,7 +51,8 @@ def process_one(ticket_id=None):
 
 def process_ticket(ticket_id):
     """Run only this ticket's leased stages during a serverless invocation."""
-    for _ in range(4):
+    # Four stages at most, plus one bounded retry.
+    for _ in range(5):
         if not process_one(str(ticket_id)):
             break
 
